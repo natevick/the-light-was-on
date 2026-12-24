@@ -1,0 +1,280 @@
+namespace moth
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Moment {
+    now: f32, from: u32, at: u32, left: f32, lands: f32,
+    hint: u32, seen: u64, exposure: f32,
+}
+
+@derive(Copy)
+struct Pose { at: V3, fore: V3, side: V3, up: V3, beat: f32, wing: [V3; 2], face: [V3; 2] }
+
+fn hover(cell: u64, now: f32) -> V3 {
+    let c = middle(cell, 0.44)
+    v3(c.x + 0.13 * std.f32.sin(now * 1.9), c.y + 0.05 * std.f32.sin(now * 3.1), c.z + 0.2 + 0.06 * std.f32.sin(now * 2.6 + 1.0))
+}
+
+fn pose(m: Moment) -> Pose {
+    let a = hover(m.from.to_u64(), m.now)
+    let b = hover(m.at.to_u64(), m.now)
+    let s = if m.lands > m.left { std.f32.clamp((m.now - m.left) / (m.lands - m.left), 0.0, 1.0) } else { 1.0f32 }
+    let e = s * s * (3.0f32 - 2.0 * s)
+    let air = 4.0f32 * s * (1.0f32 - s)
+    let d = less(b, a)
+    let far = std.f32.sqrt(d.x * d.x + d.z * d.z) + 0.001
+    let weave = air * 0.17 * std.f32.sin(m.now * 17.0)
+    let at = along(a, d, e)
+    at = v3(at.x + weave * d.z / far, at.y + air * 0.16, at.z - weave * d.x / far)
+    let turn = if far > 0.3 { std.f32.atan2(d.x, 0.0f32 - d.z) } else { 0.0f32 }
+    let calm = 0.35f32 * std.f32.sin(m.now * 0.9)
+    let hold = std.f32.min(air * 2.2, 1.0)
+    let yaw = calm + (turn - calm) * hold + weave * 2.0
+    let (ys, yc) = std.f32.sin_cos(yaw)
+    let nose = -0.1f32 - 0.25 * hold
+    let (ns, nc) = std.f32.sin_cos(nose)
+    let fore = v3(ys * nc, ns, 0.0f32 - yc * nc)
+    let side = v3(yc, 0.0, ys)
+    let up = cross(side, fore)
+    let rate = 13.0f32 + 25.0 * hold
+    let beat = 0.3f32 + (0.42f32 + 0.38 * hold) * std.f32.sin(m.now * rate)
+    let (bs, bc) = std.f32.sin_cos(beat)
+    let right = add(scale(side, bc), scale(up, bs))
+    let left = add(scale(side, 0.0f32 - bc), scale(up, bs))
+    Pose { at, fore, side, up, beat, wing: [right, left], face: [unit(cross(right, fore)), unit(cross(left, fore))] }
+}
+
+@inline fn oval(u: f32, v: f32, cu: f32, cv: f32, ru: f32, rv: f32, c: f32, s: f32) -> f32 {
+    let x = u - cu
+    let y = v - cv
+    let p = (x * c + y * s) / ru
+    let q = (y * c - x * s) / rv
+    (std.f32.sqrt(p * p + q * q) - 1.0) * rv
+}
+
+/// Below zero inside a wing. u runs out from the body, v runs toward the head.
+fn wing(u: f32, v: f32) -> f32 {
+    if u < -0.01 { return 1.0 }
+    std.f32.min(
+        oval(u, v, 0.235, 0.095, 0.25, 0.115, 0.92, 0.39),
+        oval(u, v, 0.15, -0.115, 0.165, 0.1, 0.84, -0.54))
+}
+
+/// How much of a lamp the moth leaves visible from a point, with a soft edge.
+fn past(m: Pose, p: V3, q: V3) -> f32 {
+    let d = less(q, p)
+    let r = less(m.at, p)
+    let d2 = dot(d, d)
+    let k = dot(r, d)
+    if k < 0.0 || k > d2 { return 1.0 }
+    let s = k / d2
+    let gap = dot(r, r) - k * s
+    if gap > 0.3 { return 1.0 }
+    let blur = 0.012f32 + 0.1 * s / (1.02f32 - s)
+    let body = std.f32.sqrt(gap) - 0.045
+    for i in 0..2u64 {
+        let n = m.face[i]
+        let slope = dot(d, n)
+        if std.f32.abs(slope) < 0.0001 { continue }
+        let t = dot(r, n) / slope
+        if t <= 0.0 || t >= 1.0 { continue }
+        let e = less(along(p, d, t), m.at)
+        body = std.f32.min(body, wing(dot(e, m.wing[i]), dot(e, m.fore)))
+    }
+    let open = std.f32.clamp(body / blur * 0.5 + 0.5, 0.0, 1.0)
+    0.12f32 + 0.88 * open
+}
+
+/// A bulb's brightness: it stutters on, and dies with a flash and an ember.
+fn burn(now: f32, on: f32, off: f32, seed: u32) -> f32 {
+    let a = now - on
+    if a < 0.0 { return 0.0 }
+    let level = 1.0f32 + 0.025 * std.f32.sin(now * 7.0 + seed.to_f32() * 2.1)
+    if a < 0.45 { level = if grain((a * 24.0).to_u32(), seed) > 0.45 - a { 0.95 } else { 0.12 } }
+    let b = now - off
+    if b < 0.0 { return level }
+    if b < 0.07 { return 1.0f32 + b * 24.0 }
+    let spit = if grain((b * 40.0).to_u32(), seed + 9) > 0.5 { 1.0f32 } else { 0.3f32 }
+    0.8f32 * std.f32.exp(-6.0f32 * b) * spit + 0.012 * std.f32.exp(-0.7f32 * b)
+}
+
+@inline fn film(x: f32) -> f32 {
+    let v = x * (2.51f32 * x + 0.03) / (x * (2.43f32 * x + 0.59) + 0.14)
+    std.f32.sqrt(std.f32.clamp(v, 0.0, 1.0))
+}
+
+@derive(Copy)
+struct Skin { t: f32, n: V3, tint: V3, thin: f32 }
+
+/// The moth itself, as a camera ray meets it.
+fn meet(m: Pose, d: V3) -> Skin {
+    let best = Skin { t: 1000.0, n: m.up, tint: v3(0.0, 0.0, 0.0), thin: 0.0 }
+    for i in 0..2u64 {
+        let n = m.face[i]
+        let slope = dot(d, n)
+        if std.f32.abs(slope) < 0.0001 { continue }
+        let t = dot(less(m.at, EYE), n) / slope
+        if t <= 0.0 || t >= best.t { continue }
+        let e = less(along(EYE, d, t), m.at)
+        let u = dot(e, m.wing[i])
+        let v = dot(e, m.fore)
+        let edge = wing(u, v)
+        if edge > 0.0 { continue }
+        let tint = v3(0.86, 0.7, 0.48)
+        let wave = std.f32.sin(u * 46.0 + std.f32.sin(v * 38.0) * 1.3)
+        if wave > 0.55 { tint = v3(0.62, 0.42, 0.26) }
+        let eu = u - 0.29
+        let ev = v - 0.115
+        let spot = eu * eu + ev * ev
+        if spot < 0.0028 { tint = v3(0.3, 0.09, 0.09) }
+        if spot < 0.0009 { tint = v3(0.95, 0.86, 0.62) }
+        if edge > -0.013 { tint = v3(0.42, 0.25, 0.16) }
+        best = Skin { t, n, tint, thin: 1.0 }
+    }
+    for i in 0..3u64 {
+        let along_body = if i == 0 { 0.13f32 } else if i == 1 { 0.03f32 } else { -0.12f32 }
+        let r = if i == 0 { 0.05f32 } else if i == 1 { 0.066f32 } else { 0.05f32 }
+        let stretch = if i == 2 { 0.42f32 } else { 0.8f32 }
+        let c = less(along(m.at, m.fore, along_body), EYE)
+        // Squash space along the body so that a sphere test draws an ellipsoid.
+        let k = stretch - 1.0
+        let sd = add(d, scale(m.fore, dot(d, m.fore) * k))
+        let sc = add(c, scale(m.fore, dot(c, m.fore) * k))
+        let a = dot(sd, sd)
+        let b = dot(sc, sd)
+        let q = b * b - a * (dot(sc, sc) - r * r)
+        if q < 0.0 { continue }
+        let t = (b - std.f32.sqrt(q)) / a
+        if t >= best.t { continue }
+        let n = unit(less(scale(d, t), c))
+        let ring = std.f32.sin(dot(less(scale(d, t), c), m.fore) * 90.0)
+        let tint = if i == 2 && ring > 0.2 { v3(0.36, 0.2, 0.13) } else { v3(0.58, 0.38, 0.25) }
+        if i == 0 {
+            let look_side = dot(n, m.side)
+            if std.f32.abs(look_side) > 0.55 && dot(n, m.fore) > 0.05 { tint = v3(0.02, 0.01, 0.01) }
+        }
+        best = Skin { t, n, tint, thin: 0.0 }
+    }
+    for i in 0..2u64 {
+        let flip = if i == 0 { 1.0f32 } else { -1.0f32 }
+        let root = along(m.at, m.fore, 0.16)
+        let reach = add(scale(m.fore, 0.17), add(scale(m.side, flip * 0.12), scale(m.up, 0.05)))
+        let w = less(EYE, root)
+        let b = dot(d, reach)
+        let c = dot(reach, reach)
+        let e = dot(d, w)
+        let f = dot(reach, w)
+        let below = c - b * b
+        if below < 0.00001 { continue }
+        let s = std.f32.clamp((f - b * e) / below, 0.0, 1.0)
+        let t = b * s - e
+        let gap = less(along(EYE, d, t), along(root, reach, s))
+        let bow = 0.009f32 - 0.003 * s
+        if t < best.t && dot(gap, gap) < bow * bow { best = Skin { t, n: m.up, tint: v3(0.9, 0.75, 0.55), thin: 1.0 } }
+    }
+    best
+}
+
+/// Relights the room for this instant and paints rows from..to as RGBA.
+fn expose(
+    lamps: [Lamp], ons: [f32], offs: [f32], m: Moment, w: u64, h: u64, from: u64, to: u64, passes: u64,
+    solid: [f32], layers: [f32], mut out: [u8],
+) {
+    let fw = w.to_f32()
+    let fh = h.to_f32()
+    let share = 1.0f32 / passes.to_f32()
+    let live: [f32; 18] = [0.0f32; 18]
+    let sum: f32 = 0.0
+    for k in 0..MOON {
+        if lamps[k].on == 1 { live[k] = burn(m.now, ons[k], offs[k], k.to_u32()) }
+        if k < DOOR { sum += live[k] }
+    }
+    let bright = m.exposure * 1.7 / (1.0f32 + 0.06 * sum)
+    let moon = 0.05f32 + 0.11 / (1.0f32 + sum)
+    let who = pose(m)
+    let spot = project(who.at, fw, fh)
+    let reach = spot.z * 0.6
+    let pulse = 0.65f32 + 0.35 * std.f32.sin(m.now * 4.0)
+    for y in from..to {
+        for x in 0..w {
+            let at = (y - from) * w + x
+            let base = at * LIGHTS
+            let t = solid[at * 4 + 3]
+            let d = gaze(x.to_f32() + 0.5, y.to_f32() + 0.5, fw, fh)
+            let p = along(EYE, d, std.f32.min(t, 30.0))
+            let warm: f32 = 0.0
+            for k in 0..DOOR {
+                if live[k] < 0.002 { continue }
+                let e = layers[base + k] * live[k] * share
+                if e > 0.004 && e < 6.0 && t < 900.0 { e = e * past(who, p, lamps[k].at) }
+                warm += e
+            }
+            let teal = layers[base + DOOR] * live[DOOR] * share
+            if teal > 0.004 && teal < 3.0 && t < 900.0 { teal = teal * past(who, p, lamps[DOOR].at) }
+            let cool = layers[base + MOON] * share * moon
+            let r = solid[at * 4] * share * (warm + teal * 0.12 + cool * 0.62) * bright
+            let g = solid[at * 4 + 1] * share * (warm * 0.7 + teal * 0.95 + cool * 0.72) * bright
+            let b = solid[at * 4 + 2] * share * (warm * 0.36 + teal * 0.82 + cool * 1.5) * bright
+            if p.y < 0.01 && t < 900.0 && p.x > 0.0 && p.x < 7.0 && p.z > 0.0 && p.z < 8.0 {
+                let cell = p.z.to_u64() * COLS + p.x.to_u64()
+                let marked = has(m.seen, cell)
+                if marked || m.hint.to_u64() == cell {
+                    let c = middle(cell, 0.0)
+                    let dx = p.x - c.x
+                    let dz = p.z - c.z
+                    let ring = std.f32.abs(std.f32.sqrt(dx * dx + dz * dz) - 0.36)
+                    let ink = std.f32.clamp((0.034f32 - ring) * 60.0, 0.0, 1.0)
+                    if m.hint.to_u64() == cell {
+                        r += ink * 0.1 * pulse
+                        g += ink * 0.95 * pulse
+                        b += ink * 0.8 * pulse
+                    } else {
+                        r += ink * (0.42 + r)
+                        g += ink * (0.3 + g)
+                        b += ink * (0.12 + b * 0.6)
+                    }
+                }
+            }
+            let px = x.to_f32() - spot.x
+            let py = y.to_f32() - spot.y
+            if px * px + py * py < reach * reach {
+                let cover: f32 = 0.0
+                let mr: f32 = 0.0
+                let mg: f32 = 0.0
+                let mb: f32 = 0.0
+                for s in 0..4u64 {
+                    let sx = if s % 2 == 0 { 0.25f32 } else { 0.75f32 }
+                    let sy = if s < 2 { 0.25f32 } else { 0.75f32 }
+                    let ray = gaze(x.to_f32() + sx, y.to_f32() + sy, fw, fh)
+                    let skin = meet(who, ray)
+                    if skin.t > 900.0 || skin.t > t { continue }
+                    let q = along(EYE, ray, skin.t)
+                    let hot: f32 = moon * 1.4
+                    let sea: f32 = 0.0
+                    for k in 0..MOON {
+                        if live[k] < 0.002 { continue }
+                        let v = less(lamps[k].at, q)
+                        let r2 = dot(v, v)
+                        let c = dot(v, skin.n) / std.f32.sqrt(r2)
+                        let facing = if skin.thin > 0.5 { std.f32.abs(c) * 0.75 + 0.25 } else { std.f32.max(c, 0.0) * 0.85 + 0.15 }
+                        let e = live[k] * facing / (r2 + 0.14)
+                        if k == DOOR { sea += e } else { hot += e }
+                    }
+                    cover += 0.25
+                    mr += 0.25 * skin.tint.x * (hot + sea * 0.12 + 0.05) * bright
+                    mg += 0.25 * skin.tint.y * (hot * 0.72 + sea * 0.95 + 0.05) * bright
+                    mb += 0.25 * skin.tint.z * (hot * 0.42 + sea * 0.82 + 0.06) * bright
+                }
+                r = r * (1.0f32 - cover) + mr
+                g = g * (1.0f32 - cover) + mg
+                b = b * (1.0f32 - cover) + mb
+            }
+            let noise = grain((y * w + x).to_u32(), 77)
+            let i = at * 4
+            out[i] = (film(r) * 254.0 + noise).to_u8()
+            out[i + 1] = (film(g) * 254.0 + noise).to_u8()
+            out[i + 2] = (film(b) * 254.0 + noise).to_u8()
+            out[i + 3] = 255
+        }
+    }
+}

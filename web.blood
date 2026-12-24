@@ -35,14 +35,115 @@ pub fn web_hint(bulbs: u64, walls: u64, door: u32, at: u32, last: u32) -> u32 {
     hint(l, s).to_u32()
 }
 
+@export("moth_sizes")
+pub fn web_sizes(mut out: [u32]) {
+    if out.len() < 5 { return }
+    out[0] = std.mem.size_of<Block>().to_u32()
+    out[1] = std.mem.size_of<Lamp>().to_u32()
+    out[2] = std.mem.size_of<Moment>().to_u32()
+    out[3] = std.mem.size_of<Node>().to_u32()
+    out[4] = std.mem.size_of<Tally>().to_u32()
+}
+
+@export("moth_furnish")
+pub fn web_furnish(bulbs: u64, walls: u64, door: u32, mut blocks: [Block], mut lamps: [Lamp]) -> u32 {
+    if blocks.len() < 60 || lamps.len() < LIGHTS || door >= 56 { return 0 }
+    let l = Level { bulbs, walls, door: door.to_u64(), start: 0, count: 0 }
+    furnish(l, mut blocks, mut lamps).to_u32()
+}
+
+@export("moth_bake")
+pub fn web_bake(blocks: [Block], lamps: [Lamp], mut floor: [f32]) {
+    if lamps.len() < LIGHTS || floor.len() < 28 * 32 * LIGHTS { return }
+    bake(blocks, lamps, mut floor)
+}
+
+@export("moth_develop")
+pub fn web_develop(
+    blocks: [Block], lamps: [Lamp], floor: [f32], w: u32, h: u32, from: u32, to: u32, pass: u32,
+    mut solid: [f32], mut layers: [f32],
+) {
+    let size = (to - from).to_u64() * w.to_u64()
+    if lamps.len() < LIGHTS || solid.len() < size * 4 || layers.len() < size * LIGHTS { return }
+    develop(blocks, lamps, floor, w.to_u64(), h.to_u64(), from.to_u64(), to.to_u64(), pass.to_u64(), mut solid, mut layers)
+}
+
+@export("moth_expose")
+pub fn web_expose(
+    lamps: [Lamp], ons: [f32], offs: [f32], moment: [Moment], w: u32, h: u32, from: u32, to: u32, passes: u32,
+    solid: [f32], layers: [f32], mut out: [u8],
+) {
+    let size = (to - from).to_u64() * w.to_u64()
+    if moment.len() < 1 || passes == 0 || out.len() < size * 4 || ons.len() < LIGHTS || offs.len() < LIGHTS { return }
+    expose(lamps, ons, offs, moment[0], w.to_u64(), h.to_u64(), from.to_u64(), to.to_u64(), passes.to_u64(), solid, layers, mut out)
+}
+
+/// The cell in the mask whose bulb or floor is nearest a point on the picture, or NONE.
+@export("moth_pick")
+pub fn web_pick(mask: u64, x: f32, y: f32, w: f32, h: f32) -> u32 {
+    let best = w * w * 0.0064
+    let found = NONE
+    for cell in 0..COLS * ROWS {
+        if !has(mask, cell) { continue }
+        for high in 0..2u64 {
+            let p = project(middle(cell, if high == 0 { LAMP_Y } else { 0.2 }), w, h)
+            let dx = p.x - x
+            let dy = p.y - y
+            let d = (dx * dx + dy * dy) * (if high == 0 { 1.0f32 } else { 2.2f32 })
+            if d < best {
+                best = d
+                found = cell
+            }
+        }
+    }
+    found.to_u32()
+}
+
+@export("moth_foresee")
+pub fn web_foresee(bulbs: u64, walls: u64, door: u32, start: u32, mut nodes: [Node], mut tally: [Tally]) {
+    if nodes.len() < 1 || tally.len() < 1 { return }
+    let l = Level { bulbs, walls, door: door.to_u64(), start: start.to_u64(), count: 0 }
+    tally[0] = foresee(l, mut nodes)
+}
+
+@export("moth_tune_length")
+pub fn web_tune_length(rate: u32) -> u32 { tune_length(rate.to_u64()).to_u32() }
+
+@export("moth_perform")
+pub fn web_perform(seed: u32, rate: f32, mut out: [f32]) { if out.len() > 0 { perform(seed, rate, mut out) } }
+
+@export("moth_noise")
+pub fn web_noise(kind: u32, rate: f32, mut out: [f32]) { if out.len() > 0 { noise(kind, rate, mut out) } }
+
+/// Keeps every export in the module: a cdylib holds only what its root calls.
 @export("moth_root")
 pub fn root(flag: u32) -> u32 {
     if flag == 7 {
-        let out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
-        web_level(1u32, mut out)
-        let _ = web_sees(1u64, 0u64, 2u32, 1u32, 255u32, 0u32)
-        let _ = web_fly(1u64, 0u64, 2u32, 1u32, 255u32, 0u32)
-        let _ = web_hint(1u64, 0u64, 2u32, 1u32, 255u32)
+        let out: [u64; 5] = [0u64; 5]
+        let sizes: [u32; 5] = [0u32; 5]
+        let blocks: [Block; 1] = [Block.default(); 1]
+        let lamps: [Lamp; 1] = [Lamp.default(); 1]
+        let moment: [Moment; 1] = [Moment.default(); 1]
+        let tally: [Tally; 1] = [Tally.default(); 1]
+        let nodes: [Node; 0] = []
+        let f: [f32; 1] = [0.0f32]
+        let g: [f32; 1] = [0.0f32]
+        let r: [f32; 1] = [0.0f32]
+        let px: [u8; 1] = [0u8]
+        web_level(1, mut out)
+        web_sizes(mut sizes)
+        let _ = web_sees(1, 0, 2, 1, 255, 0)
+        let _ = web_fly(1, 0, 2, 1, 255, 0)
+        let _ = web_hint(1, 0, 2, 1, 255)
+        let _ = web_furnish(1, 0, 2, mut blocks, mut lamps)
+        web_bake(blocks, lamps, mut f)
+        web_develop(blocks, lamps, r, 1, 1, 0, 1, 0, mut g, mut f)
+        web_expose(lamps, f, f, moment, 1, 1, 0, 1, 1, g, g, mut px)
+        let _ = web_pick(1, 0.0, 0.0, 1.0, 1.0)
+        web_foresee(1, 0, 2, 1, mut nodes, mut tally)
+        let _ = web_tune_length(1)
+        web_perform(1, 1.0, mut f)
+        web_noise(1, 1.0, mut f)
     }
     flag
 }

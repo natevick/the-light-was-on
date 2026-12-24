@@ -1,0 +1,6 @@
+import fs from 'fs';const e=(await WebAssembly.instantiate(fs.readFileSync(process.argv[2]),{})).instance.exports;e.__wasm_call_ctors?.();
+const stat=(n,f)=>{let p=0,s=0,bad=0,j=0;f.forEach((x,i)=>{if(!Number.isFinite(x))bad++;p=Math.max(p,Math.abs(x));s+=x*x;if(i)j=Math.max(j,Math.abs(x-f[i-1]))});console.log(n,'secs',(f.length/32000).toFixed(1),'peak',p.toFixed(2),'rms',Math.sqrt(s/f.length).toFixed(3),'nan',bad,'biggest step',j.toFixed(3),'loop seam',Math.abs(f[0]-f.at(-1)).toFixed(3))};
+const pow=(f,hz,a,n)=>{let c=0,s=0;for(let i=0;i<n;i++){c+=f[a+i]*Math.cos(2*Math.PI*hz*i/32000);s+=f[a+i]*Math.sin(2*Math.PI*hz*i/32000)}return Math.hypot(c,s)/n};
+for(const seed of [1,2,15]){const n=e.moth_tune_length(32000)>>>0,q=e.blood_alloc(n*4,16)>>>0,t=performance.now();e.moth_perform(seed,32000,q,n);const f=new Float32Array(e.memory.buffer,q,n).slice();stat('song '+seed+' '+(performance.now()-t|0)+'ms',f);
+const beat=(b)=>{let m=[0,0];for(let k=30;k<52;k++){const v=pow(f,440*2**((k-69)/12),b*.66*32000|0,16000);if(v>m[1])m=[k,v]}return m[0]};console.log('  loudest bass note, bars 1 5 9 10:',[0,16,32,36].map(beat).join(' '),'(want 36 41 44 43)');}
+[.4,.5,2.8,1.8].forEach((x,k)=>{const n=32000*x|0,q=e.blood_alloc(n*4,16)>>>0;e.moth_noise(k,32000,q,n);stat('noise '+k,new Float32Array(e.memory.buffer,q,n).slice())});

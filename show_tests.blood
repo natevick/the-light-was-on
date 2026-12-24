@@ -1,0 +1,83 @@
+namespace moth
+
+/// The same moves with nothing to find, so the checker walks every position.
+@derive(Copy)
+struct Quiet { level: Level }
+
+impl verify.Named<u64> for Quiet {
+    fn action_name(_m: Self, _a: u64) -> str { "fly" }
+}
+
+impl verify.Model<State, u64> for Quiet {
+    fn init(m: Self, mut out: Vec<State>) { out.push(begin(m.level)) }
+    fn actions(m: Self, s: State, mut out: Vec<u64>) {
+        for dir in 0..4u64 { if fly(m.level, s, dir) is .Some(_) { out.push(dir) } }
+    }
+    fn step(m: Self, s: State, a: u64) -> Option<State> { fly(m.level, s, a) }
+}
+
+fn empty_nodes(count: u64) -> Vec<Node> {
+    let out = Vec.with_capacity<Node>(count)
+    for _ in 0..count {
+        out.push(Node { bulbs: 0, at: 0, last: 0, depth: 0, wins: 0, parent: 0, leaves: 0, x: 0.0, y: 0.0, next: [0u32; 4] })
+    }
+    out
+}
+
+fn compare_maps(from: u64, to: u64) {
+    for number in from..to {
+        let l = level(number)
+        let nodes = empty_nodes(4096)
+        let tally = foresee(l, mut nodes.items.slice_mut(0, 4096))
+        assert tally.whole == 1
+        let model = verify.spec<Quiet, State, u64>(Quiet { level: l })
+        let report = model.try_explore(.{ name: "map", deadlock: false })
+        let states: u64 = 0
+        if report.verdict is .Proved { stats: .Graph { states: found, .. }, .. } { states = found }
+        assert tally.states.to_u64() == states
+        for i in 0..states {
+            let n = nodes[i]
+            let s = State { bulbs: n.bulbs, at: n.at.to_u64(), last: n.last.to_u64() }
+            assert (n.wins == 1) == winnable(l, s)
+        }
+    }
+}
+
+test "maps 1 to 20 match the checker" { compare_maps(1, 21) }
+test "maps 21 to 40 match the checker" { compare_maps(21, 41) }
+test "maps 41 to 60 match the checker" { compare_maps(41, 61) }
+
+test "a wardrobe blocks a lamp and open air does not" {
+    let l = Level { bulbs: bit(3), walls: bit(2), door: 50, start: 0, count: 1 }
+    let blocks: [Block; 60] = [Block.default(); 60]
+    let lamps: [Lamp; 18] = [Lamp.default(); 18]
+    let made = furnish(l, mut blocks, mut lamps)
+    assert made == 5
+    assert !clear(blocks[0..made], v3(1.5, 0.1, 0.5), lamps[0].at)
+    assert clear(blocks[0..made], v3(5.5, 0.1, 0.5), lamps[0].at)
+}
+
+test "a point projects back onto the ray through its pixel" {
+    for cell in 0..COLS * ROWS {
+        let p = middle(cell, LAMP_Y)
+        let s = project(p, 480.0, 464.0)
+        let d = gaze(s.x, s.y, 480.0, 464.0)
+        let r = less(p, EYE)
+        let miss = less(r, scale(d, dot(r, d)))
+        assert dot(miss, miss) < 0.0001
+    }
+}
+
+test "the moth's body shades and its absence does not" {
+    let m = Moment { now: 3.0, from: 24, at: 24, left: 0.0, lands: 0.0, hint: 255, seen: 0, exposure: 1.0 }
+    let who = pose(m)
+    let under = v3(who.at.x, 0.0, who.at.z)
+    assert past(who, under, v3(who.at.x, 1.0, who.at.z)) < 0.5
+    assert past(who, v3(0.5, 0.0, 0.5), v3(0.5, 1.0, 0.5)) == 1.0
+}
+
+test "a bulb is dark, then lit, then out" {
+    assert burn(0.0, 1.0, 9.0, 3) == 0.0
+    assert burn(5.0, 1.0, 9.0, 3) > 0.9
+    assert burn(15.0, 1.0, 9.0, 3) < 0.01
+}

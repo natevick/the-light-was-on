@@ -1,0 +1,364 @@
+namespace moth
+
+/// Sixteen bulbs, the podiatrist's door, and the moon.
+pub const LIGHTS: u64 = 18
+const DOOR: u64 = 16
+const MOON: u64 = 17
+const LAMP_Y: f32 = 0.72
+const TALL: f32 = 1.5
+
+const WARDROBE: u32 = 1
+const FRAME: u32 = 2
+const PANEL: u32 = 3
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Block { lo: V3, hi: V3, kind: u32 }
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Lamp { at: V3, on: u32 }
+
+@derive(Copy)
+struct Hit { t: f32, n: V3, tint: V3, glow: u64 }
+
+fn middle(cell: u64, y: f32) -> V3 {
+    V3 { x: (cell % COLS).to_f32() + 0.5, y, z: (cell / COLS).to_f32() + 0.5 }
+}
+
+/// Turns a level into boxes and lamps. Returns how many boxes it made.
+fn furnish(l: Level, mut blocks: [Block], mut lamps: [Lamp]) -> u64 {
+    let made: u64 = 0
+    for cell in 0..COLS * ROWS {
+        if has(l.walls, cell) && made + 4 < blocks.len() {
+            let c = middle(cell, 0.0)
+            blocks[made] = Block { lo: v3(c.x - 0.43, 0.0, c.z - 0.36), hi: v3(c.x + 0.43, 0.95, c.z + 0.36), kind: WARDROBE }
+            made += 1
+        }
+    }
+    let d = middle(l.door, 0.0)
+    blocks[made] = Block { lo: v3(d.x - 0.38, 0.0, d.z - 0.2), hi: v3(d.x - 0.29, 1.12, d.z - 0.04), kind: FRAME }
+    blocks[made + 1] = Block { lo: v3(d.x + 0.29, 0.0, d.z - 0.2), hi: v3(d.x + 0.38, 1.12, d.z - 0.04), kind: FRAME }
+    blocks[made + 2] = Block { lo: v3(d.x - 0.44, 1.12, d.z - 0.24), hi: v3(d.x + 0.44, 1.24, d.z), kind: FRAME }
+    blocks[made + 3] = Block { lo: v3(d.x - 0.29, 0.0, d.z - 0.14), hi: v3(d.x + 0.29, 1.12, d.z - 0.1), kind: PANEL }
+    made += 4
+    for i in 0..LIGHTS { lamps[i] = Lamp.default() }
+    let next: u64 = 0
+    for cell in 0..COLS * ROWS {
+        if has(l.bulbs, cell) && next < DOOR {
+            lamps[next] = Lamp { at: middle(cell, LAMP_Y), on: 1 }
+            next += 1
+        }
+    }
+    lamps[DOOR] = Lamp { at: v3(d.x, 0.62, d.z + 0.22), on: 1 }
+    lamps[MOON] = Lamp { at: v3(-3.0, 9.0, 11.0), on: 1 }
+    made
+}
+
+/// Whether nothing solid stands between two points.
+fn clear(blocks: [Block], from: V3, to: V3) -> bool {
+    let d = less(to, from)
+    let ix = 1.0f32 / (if std.f32.abs(d.x) < 0.00001 { 0.00001 } else { d.x })
+    let iy = 1.0f32 / (if std.f32.abs(d.y) < 0.00001 { 0.00001 } else { d.y })
+    let iz = 1.0f32 / (if std.f32.abs(d.z) < 0.00001 { 0.00001 } else { d.z })
+    for b in blocks {
+        let x0 = (b.lo.x - from.x) * ix
+        let x1 = (b.hi.x - from.x) * ix
+        let z0 = (b.lo.z - from.z) * iz
+        let z1 = (b.hi.z - from.z) * iz
+        let near = std.f32.max(std.f32.min(x0, x1), std.f32.min(z0, z1))
+        let far = std.f32.min(std.f32.max(x0, x1), std.f32.max(z0, z1))
+        if near < far && far > 0.0 && near < 1.0 {
+            let y0 = (b.lo.y - from.y) * iy
+            let y1 = (b.hi.y - from.y) * iy
+            let enter = std.f32.max(near, std.f32.min(y0, y1))
+            let leave = std.f32.min(far, std.f32.max(y0, y1))
+            if enter < leave && leave > 0.0 && enter < 1.0 { return false }
+        }
+    }
+    true
+}
+
+fn parquet(x: f32, z: f32) -> V3 {
+    let cx = std.f32.floor(x)
+    let cz = std.f32.floor(z)
+    let u = x - cx
+    let v = z - cz
+    let turned = (cx.to_i32() + cz.to_i32()) % 2 == 0
+    let across = if turned { u } else { v }
+    let length = if turned { v } else { u }
+    let plank = std.f32.floor(across * 5.0)
+    let edge = across * 5.0 - plank
+    let id = mix((cx * 31.0 + cz * 7.0 + 500.0).to_u32(), plank.to_u32())
+    let tone = 0.74f32 + 0.42 * grain(id, 3)
+    let vein = 0.93f32 + 0.07 * std.f32.sin(length * 9.0 + 7.0 * std.f32.sin(across * 31.0 + tone * 40.0))
+    if edge < 0.05 || edge > 0.95 { tone = tone * 0.5 }
+    if u < 0.018 || u > 0.982 || v < 0.018 || v > 0.982 { tone = tone * 0.42 }
+    scale(v3(0.56, 0.3, 0.165), tone * vein)
+}
+
+fn wallpaper(s: f32, y: f32) -> V3 {
+    if y < 0.42 {
+        let board = s * 4.0 - std.f32.floor(s * 4.0)
+        let k = if board < 0.05 || y > 0.385 { 0.55f32 } else { 1.0f32 }
+        return scale(v3(0.2, 0.095, 0.06), k)
+    }
+    let stripe = s * 3.0 - std.f32.floor(s * 3.0)
+    let base = if stripe < 0.5 { v3(0.4, 0.075, 0.125) } else { v3(0.31, 0.05, 0.09) }
+    let u = (stripe - 0.25) * 0.7
+    let row = (y - 0.42) * 4.5
+    let v = (row - std.f32.floor(row) - 0.5) * 0.5
+    let petal = std.f32.abs(u) * 1.5 + std.f32.abs(v)
+    if petal < 0.13 && petal > 0.055 { v3(0.62, 0.34, 0.17) } else { base }
+}
+
+fn joinery(b: Block, p: V3, n: V3) -> V3 {
+    let u = (p.x - b.lo.x) / (b.hi.x - b.lo.x)
+    if b.kind == WARDROBE {
+        let wood = 0.88f32 + 0.12 * std.f32.sin(p.x * 13.0 + 5.0 * std.f32.sin(p.y * 6.0 + p.z * 9.0 + b.lo.x))
+        let base = scale(v3(0.47, 0.235, 0.12), wood)
+        if n.y > 0.5 {
+            let v = (p.z - b.lo.z) / (b.hi.z - b.lo.z)
+            let rim = u < 0.05 || u > 0.95 || v < 0.06 || v > 0.94
+            return if rim { scale(base, 0.7) } else { base }
+        }
+        if n.z > 0.5 {
+            let s = std.f32.abs(u - 0.5)
+            let y = p.y / b.hi.y
+            if s < 0.012 || y < 0.05 { return scale(base, 0.25) }
+            let kx = s - 0.055
+            let ky = (y - 0.5) * 1.1
+            if kx * kx + ky * ky < 0.0009 { return v3(0.95, 0.72, 0.35) }
+            let inset = s > 0.1 && s < 0.42 && ((y > 0.13 && y < 0.44) || (y > 0.56 && y < 0.91))
+            let lip = s > 0.12 && s < 0.4 && ((y > 0.155 && y < 0.415) || (y > 0.585 && y < 0.885))
+            if inset && !lip { return scale(base, 0.45) }
+        }
+        return base
+    }
+    v3(0.12, 0.4, 0.36)
+}
+
+/// The sole of a foot, in units of the door panel.
+fn footprint(u: f32, v: f32) -> bool {
+    let hx = (u - 0.47) / 0.14
+    let hy = (v - 0.3) / 0.1
+    let bx = (u - 0.52) / 0.2
+    let by = (v - 0.55) / 0.12
+    let ax = (u - 0.54) / 0.1
+    let ay = (v - 0.42) / 0.15
+    if hx * hx + hy * hy < 1.0 || bx * bx + by * by < 1.0 || ax * ax + ay * ay < 1.0 { return true }
+    for i in 0..5u64 {
+        let k = i.to_f32()
+        let r = 0.07f32 - k * 0.008
+        let tx = u - 0.35 - k * 0.085
+        let ty = (v - 0.725 + k * k * 0.0065) * 1.9
+        if tx * tx + ty * ty < r * r { return true }
+    }
+    false
+}
+
+fn blank(t: f32) -> Hit { Hit { t, n: v3(0.0, 1.0, 0.0), tint: v3(0.0, 0.0, 0.0), glow: NONE } }
+
+/// The first thing a ray from the camera meets.
+fn look(blocks: [Block], lamps: [Lamp], o: V3, d: V3) -> Hit {
+    let best = blank(1000.0)
+    let t = (0.0f32 - o.y) / d.y
+    let p = along(o, d, t)
+    if p.x > 0.0 && p.x < 7.0 && p.z > 0.0 && p.z < 8.0 {
+        best = Hit { t, n: v3(0.0, 1.0, 0.0), tint: parquet(p.x, p.z), glow: NONE }
+    } else if p.x > -0.12 && p.x < 7.12 && p.z >= 8.0 && p.z < 8.1 {
+        best = Hit { t, n: v3(0.0, 1.0, 0.0), tint: v3(0.16, 0.07, 0.05), glow: NONE }
+    }
+    let back = (0.0f32 - o.z) / d.z
+    if back > 0.0 && back < best.t {
+        let q = along(o, d, back)
+        if q.x > 0.0 && q.x < 7.0 && q.y > 0.0 && q.y < TALL {
+            best = Hit { t: back, n: v3(0.0, 0.0, 1.0), tint: wallpaper(q.x, q.y), glow: NONE }
+        }
+    }
+    if std.f32.abs(d.x) > 0.0001 {
+        let wall = if d.x < 0.0 { 0.0f32 } else { 7.0f32 }
+        let side = (wall - o.x) / d.x
+        if side > 0.0 && side < best.t {
+            let q = along(o, d, side)
+            if q.z > 0.0 && q.z < 8.0 && q.y > 0.0 && q.y < TALL {
+                let n = v3(if d.x < 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+                best = Hit { t: side, n, tint: wallpaper(q.z, q.y), glow: NONE }
+            }
+        }
+    }
+    let top = (TALL - o.y) / d.y
+    if top < best.t {
+        let q = along(o, d, top)
+        let inside = q.x > 0.0 && q.x < 7.0 && q.z > 0.0
+        if !inside && q.x > -0.12 && q.x < 7.12 && q.z > -0.12 && q.z < 8.0 {
+            best = Hit { t: top, n: v3(0.0, 1.0, 0.0), tint: v3(0.3, 0.13, 0.08), glow: NONE }
+        }
+    }
+    let ix = 1.0f32 / (if std.f32.abs(d.x) < 0.00001 { 0.00001 } else { d.x })
+    let iy = 1.0f32 / d.y
+    let iz = 1.0f32 / d.z
+    for b in blocks {
+        let x0 = (b.lo.x - o.x) * ix
+        let x1 = (b.hi.x - o.x) * ix
+        let y0 = (b.lo.y - o.y) * iy
+        let y1 = (b.hi.y - o.y) * iy
+        let z0 = (b.lo.z - o.z) * iz
+        let z1 = (b.hi.z - o.z) * iz
+        let nx = std.f32.min(x0, x1)
+        let ny = std.f32.min(y0, y1)
+        let nz = std.f32.min(z0, z1)
+        let near = std.f32.max(nx, std.f32.max(ny, nz))
+        let far = std.f32.min(std.f32.max(x0, x1), std.f32.min(std.f32.max(y0, y1), std.f32.max(z0, z1)))
+        if near < far && near > 0.0 && near < best.t {
+            let q = along(o, d, near)
+            let n = if near == ny { v3(0.0, 1.0, 0.0) } else if near == nz { v3(0.0, 0.0, 1.0) } else {
+                v3(if d.x < 0.0 { 1.0 } else { -1.0 }, 0.0, 0.0)
+            }
+            best = Hit { t: near, n, tint: v3(0.0, 0.0, 0.0), glow: NONE }
+            if b.kind == PANEL {
+                let u = (q.x - b.lo.x) / 0.58
+                let sole = footprint(u, q.y / 1.12)
+                best.tint = if sole { v3(0.03, 0.12, 0.11) } else { v3(0.2, 0.52, 0.47) }
+                best.glow = if sole { NONE } else { DOOR }
+            } else { best.tint = joinery(b, q, n) }
+        }
+    }
+    for i in 0..DOOR {
+        let c = lamps[i].at
+        if lamps[i].on == 0 { continue }
+        let m = less(c, o)
+        let mid = dot(m, d)
+        let off = dot(m, m) - mid * mid
+        if off < 0.0144 {
+            let s = mid - std.f32.sqrt(0.0144f32 - off)
+            if s < best.t {
+                best = Hit { t: s, n: unit(less(along(o, d, s), c)), tint: v3(0.8, 0.74, 0.62), glow: i }
+            }
+        }
+        // The cap and cord hang on a vertical line above the bulb.
+        let flat = d.x * d.x + d.z * d.z
+        let s = (m.x * d.x + m.z * d.z) / flat
+        let q = along(o, d, s)
+        let gx = q.x - c.x
+        let gz = q.z - c.z
+        let gap = gx * gx + gz * gz
+        let high = q.y - c.y
+        if s < best.t && ((high > 0.09 && high < 0.2 && gap < 0.0028) || (high > 0.0 && high < 1.0 && gap < 0.00012)) {
+            let brass = high < 0.2
+            best = Hit { t: s, n: v3(0.0, 0.2, 0.98), tint: if brass { v3(0.5, 0.3, 0.13) } else { v3(0.1, 0.04, 0.04) }, glow: NONE }
+        }
+    }
+    best
+}
+
+@inline fn falloff(p: V3, n: V3, q: V3) -> f32 {
+    let d = less(q, p)
+    let r2 = dot(d, d)
+    let c = dot(n, d)
+    if c <= 0.0 { 0.0 } else { c / (std.f32.sqrt(r2) * (r2 + 0.09)) * 0.8 }
+}
+
+/// Light scattered toward the camera by dusty air along a ray, in closed form.
+@inline fn haze(o: V3, d: V3, t: f32, q: V3) -> f32 {
+    let m = less(q, o)
+    let b = dot(m, d)
+    let h = std.f32.sqrt(std.f32.max(dot(m, m) - b * b, 0.004))
+    if h > 3.0 { return 0.0 }
+    let fade = 1.0f32 - h / 3.0
+    (std.f32.atan((t - b) / h) + 1.5) / h * fade * fade * 0.013
+}
+
+const MOONWARD: V3 = V3 { x: -0.38, y: 0.76, z: 0.527 }
+
+/// Direct light on the floor, four texels to a cell each way, for the bounce.
+fn bake(blocks: [Block], lamps: [Lamp], mut floor: [f32]) {
+    for i in 0..28u64 * 32 {
+        let p = v3((i % 28).to_f32() * 0.25 + 0.125, 0.002, (i / 28).to_f32() * 0.25 + 0.125)
+        for k in 0..MOON {
+            floor[i * LIGHTS + k] = 0.0
+            if lamps[k].on == 0 { continue }
+            let e = falloff(p, v3(0.0, 1.0, 0.0), lamps[k].at)
+            if e > 0.002 && clear(blocks, p, lamps[k].at) { floor[i * LIGHTS + k] = e }
+        }
+        floor[i * LIGHTS + MOON] = if clear(blocks, p, along(p, MOONWARD, 12.0)) { 0.76 } else { 0.0 }
+    }
+}
+
+/// Adds one path-traced sample to every pixel of rows from..to, kept apart per light
+/// so that a bulb can go out without tracing anything again.
+fn develop(
+    blocks: [Block], lamps: [Lamp], floor: [f32], w: u64, h: u64, from: u64, to: u64, pass: u64,
+    mut solid: [f32], mut layers: [f32],
+) {
+    let fw = w.to_f32()
+    let fh = h.to_f32()
+    for y in from..to {
+        for x in 0..w {
+            let at = (y - from) * w + x
+            let rng = mix((y * w + x).to_u32(), pass.to_u32())
+            let jx = if pass == 0 { 0.5f32 } else { chance(mut rng) }
+            let jy = if pass == 0 { 0.5f32 } else { chance(mut rng) }
+            let d = gaze(x.to_f32() + jx, y.to_f32() + jy, fw, fh)
+            let hit = look(blocks, lamps, EYE, d)
+            if pass == 0 {
+                solid[at * 4 + 3] = hit.t
+                for k in 0..3u64 { solid[at * 4 + k] = 0.0 }
+                for k in 0..LIGHTS { layers[at * LIGHTS + k] = 0.0 }
+            }
+            let sight = std.f32.min(hit.t, 16.0)
+            let shade = std.f32.max((hit.tint.x + hit.tint.y + hit.tint.z) * 0.333, 0.05)
+            if hit.t > 900.0 { hit.tint = v3(0.05, 0.03, 0.035) }
+            solid[at * 4] += hit.tint.x
+            solid[at * 4 + 1] += hit.tint.y
+            solid[at * 4 + 2] += hit.tint.z
+            let p = along(EYE, d, hit.t - 0.003)
+            p = along(p, hit.n, 0.003)
+            for k in 0..MOON {
+                if lamps[k].on == 0 { continue }
+                let e: f32 = 0.0
+                if hit.t < 900.0 {
+                    let q = lamps[k].at
+                    q = v3(q.x + chance(mut rng) * 0.2 - 0.1, q.y + chance(mut rng) * 0.2 - 0.1, q.z + chance(mut rng) * 0.2 - 0.1)
+                    e = falloff(p, hit.n, q)
+                    if e > 0.0015 { if !clear(blocks, p, q) { e = 0.0 } }
+                }
+                if hit.glow == k { e = if k == DOOR { 5.0 } else { 9.0 } }
+                layers[at * LIGHTS + k] += e + haze(EYE, d, sight, lamps[k].at) / shade
+            }
+            if hit.t > 900.0 { continue }
+            let toward = v3(MOONWARD.x + chance(mut rng) * 0.05, MOONWARD.y, MOONWARD.z + chance(mut rng) * 0.05)
+            let moon = dot(hit.n, toward)
+            if moon > 0.0 { if clear(blocks, p, along(p, toward, 12.0)) { layers[at * LIGHTS + MOON] += moon } }
+            bounce(blocks, floor, p, hit.n, mut rng, mut layers[at * LIGHTS..at * LIGHTS + LIGHTS])
+        }
+    }
+}
+
+/// Follows one cosine-weighted ray and brings back what the floor there is lit by.
+fn bounce(blocks: [Block], floor: [f32], p: V3, n: V3, mut rng: u32, mut out: [f32]) {
+    let z = chance(mut rng) * 2.0 - 1.0
+    let a = chance(mut rng) * 6.2831853
+    let r = std.f32.sqrt(std.f32.max(1.0f32 - z * z, 0.0))
+    let (s, c) = std.f32.sin_cos(a)
+    let d = add(n, v3(r * c, r * s, z))
+    let size = dot(d, d)
+    if size < 0.0001 { return }
+    d = scale(d, 1.0f32 / std.f32.sqrt(size))
+    let t: f32 = 30.0
+    if d.y < -0.001 { t = std.f32.min(t, p.y / (0.0f32 - d.y)) }
+    if d.x > 0.001 { t = std.f32.min(t, (7.0f32 - p.x) / d.x) }
+    if d.x < -0.001 { t = std.f32.min(t, p.x / (0.0f32 - d.x)) }
+    if d.z < -0.001 { t = std.f32.min(t, p.z / (0.0f32 - d.z)) }
+    let q = along(p, d, t)
+    if q.y > TALL || q.z > 8.0 || t >= 30.0 {
+        out[MOON] += 0.55
+        return
+    }
+    if !clear(blocks, p, along(p, d, t * 0.999)) { return }
+    let u = std.f32.clamp(q.x * 4.0, 0.0, 27.0).to_u64()
+    let v = std.f32.clamp(q.z * 4.0, 0.0, 31.0).to_u64()
+    let gain = if q.y < 0.01 { 0.3f32 } else { 0.2f32 }
+    let base = (v * 28 + u) * LIGHTS
+    for k in 0..LIGHTS { out[k] += floor[base + k] * gain }
+}

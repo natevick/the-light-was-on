@@ -1,0 +1,105 @@
+namespace moth
+
+@derive(Copy)
+@repr(C)
+pub struct Node {
+    bulbs: u64, at: u32, last: u32, depth: u32, wins: u32,
+    parent: u32, leaves: u32, x: f32, y: f32, next: [u32; 4],
+}
+
+@derive(Copy, Default)
+@repr(C)
+pub struct Tally { states: u32, saved: u32, flights: f64, safe: f64, whole: u32 }
+
+const NOWHERE: u32 = 0xFFFF_FFFF
+
+/// Finds every position the night can reach, and which of them still lead home.
+fn foresee(l: Level, mut nodes: [Node]) -> Tally {
+    let known = Map.new<State, u32>()
+    let s = begin(l)
+    let ring: [u32; 4] = [NOWHERE; 4]
+    nodes[0] = Node { bulbs: s.bulbs, at: s.at.to_u32(), last: s.last.to_u32(), depth: 0, wins: 0, parent: NOWHERE, leaves: 0, x: 0.0, y: 0.0, next: ring }
+    known.insert(s, 0)
+    let count: u64 = 1
+    let i: u64 = 0
+    let whole: u32 = 1
+    while i < count {
+        let n = nodes[i]
+        let here = State { bulbs: n.bulbs, at: n.at.to_u64(), last: n.last.to_u64() }
+        for dir in 0..4u64 {
+            let .Some(to) = fly(l, here, dir) else { continue }
+            if known.lookup(to) is .Some(seen) {
+                nodes[i].next[dir] = seen
+                continue
+            }
+            if count >= nodes.len() {
+                whole = 0
+                continue
+            }
+            nodes[count] = Node {
+                bulbs: to.bulbs, at: to.at.to_u32(), last: to.last.to_u32(), depth: n.depth + 1, wins: 0,
+                parent: i.to_u32(), leaves: 0, x: 0.0, y: 0.0, next: ring,
+            }
+            known.insert(to, count.to_u32())
+            nodes[i].next[dir] = count.to_u32()
+            count += 1
+        }
+        i += 1
+    }
+    let flights = Vec.with_capacity<f64>(count)
+    let safe = Vec.with_capacity<f64>(count)
+    for _ in 0..count {
+        flights.push(0.0)
+        safe.push(0.0)
+    }
+    let saved: u32 = 0
+    for back in 0..count {
+        let at = count - 1 - back
+        let n = nodes[at]
+        let done = home(l, State { bulbs: n.bulbs, at: n.at.to_u64(), last: n.last.to_u64() })
+        let all: f64 = 0.0
+        let good: f64 = if done { 1.0 } else { 0.0 }
+        for dir in 0..4u64 {
+            if n.next[dir] != NOWHERE {
+                all += flights[n.next[dir].to_u64()]
+                good += safe[n.next[dir].to_u64()]
+            }
+        }
+        flights[at] = if all == 0.0 { 1.0 } else { all }
+        safe[at] = good
+        if good > 0.0 {
+            nodes[at].wins = 1
+            saved += 1
+        }
+        if nodes[at].leaves == 0 { nodes[at].leaves = 1 }
+        if n.parent != NOWHERE { nodes[n.parent.to_u64()].leaves += nodes[at].leaves }
+    }
+    lay_out(mut nodes[0..count])
+    Tally { states: count.to_u32(), saved, flights: flights[0], safe: safe[0], whole }
+}
+
+/// Rings by move number; each branch gets a slice as wide as what grows from it.
+fn lay_out(mut nodes: [Node]) {
+    let deep: f32 = 1.0
+    for n in nodes { deep = std.f32.max(deep, n.depth.to_f32()) }
+    let starts = Vec.with_capacity<f32>(nodes.len())
+    let used = Vec.with_capacity<f32>(nodes.len())
+    for _ in 0..nodes.len() {
+        starts.push(0.0)
+        used.push(0.0)
+    }
+    let total = nodes[0].leaves.to_f32()
+    for i in 0..nodes.len() {
+        let n = nodes[i]
+        if n.parent != NOWHERE {
+            let p = n.parent.to_u64()
+            starts[i] = starts[p] + used[p]
+            used[p] += n.leaves.to_f32()
+        }
+        let angle = (starts[i] + n.leaves.to_f32() * 0.5) / total * 6.2831853 - 1.5707963
+        let far = n.depth.to_f32() / deep
+        let (s, c) = std.f32.sin_cos(angle)
+        nodes[i].x = c * far
+        nodes[i].y = s * far
+    }
+}

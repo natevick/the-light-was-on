@@ -1,0 +1,61 @@
+namespace moth
+
+@derive(Copy, Default)
+@repr(C)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+@inline fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+@inline fn add(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+@inline fn less(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+@inline fn scale(a: V3, k: f32) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+@inline fn dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+@inline fn along(o: V3, d: V3, t: f32) -> V3 { V3 { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t } }
+
+fn cross(a: V3, b: V3) -> V3 {
+    V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x }
+}
+
+@inline fn unit(a: V3) -> V3 { scale(a, 1.0f32 / std.f32.sqrt(dot(a, a))) }
+
+/// A small counter-based generator, one draw in 0..1 per call.
+@overflow(wrap)
+@inline fn chance(mut state: u32) -> f32 {
+    state = state * 747796405 + 2891336453
+    let word = ((state >> ((state >> 28) + 4)) ^ state) * 277803737
+    (((word >> 22) ^ word) >> 8).to_f32() * 0.000000059604645
+}
+
+@overflow(wrap)
+fn mix(a: u32, b: u32) -> u32 {
+    let h = a * 0x9E3779B1 ^ (b + 0x7F4A7C15) * 0x85EBCA77
+    h = (h ^ (h >> 15)) * 0xC2B2AE3D
+    h ^ (h >> 13)
+}
+
+fn grain(a: u32, b: u32) -> f32 {
+    let s = mix(a, b)
+    chance(mut s)
+}
+
+// The camera looks down into the room from the open front.
+const PITCH_SIN: f32 = 0.8829476
+const PITCH_COS: f32 = 0.4694716
+const AWAY: f32 = 13.0
+const LENS: f32 = 1.42
+
+const EYE: V3 = V3 { x: 3.5, y: 11.478319, z: 10.00313 }
+
+/// The direction through a point on the picture, in pixels.
+@inline fn gaze(px: f32, py: f32, w: f32, h: f32) -> V3 {
+    let u = (px - w * 0.5) / (w * LENS)
+    let v = (h * 0.475 - py) / (w * LENS)
+    unit(V3 { x: u, y: v * PITCH_COS - PITCH_SIN, z: 0.0f32 - v * PITCH_SIN - PITCH_COS })
+}
+
+/// Where a point in the room lands on the picture: x, y, and pixels per unit.
+fn project(p: V3, w: f32, h: f32) -> V3 {
+    let d = less(p, EYE)
+    let depth = 0.0f32 - d.y * PITCH_SIN - d.z * PITCH_COS
+    let k = w * LENS / depth
+    V3 { x: w * 0.5 + d.x * k, y: h * 0.475 - (d.y * PITCH_COS - d.z * PITCH_SIN) * k, z: k }
+}

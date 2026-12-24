@@ -1,0 +1,176 @@
+namespace moth
+
+fn pitch(note: f32) -> f32 { 440.0f32 * std.f32.exp2((note - 69.0) / 12.0) }
+
+/// Mixes one voice into a loop, wrapping its tail back to the start.
+fn play(mut out: [f32], rate: f32, start: f32, length: f32, voice: (f32) -> f32) {
+    let first = (start * rate).to_u64()
+    let count = (length * rate).to_u64()
+    let size = out.len()
+    let at = first % size
+    for i in 0..count {
+        let t = i.to_f32() / rate
+        let fade = std.f32.min((length - t) * 60.0, 1.0)
+        out[at] += voice(t) * fade
+        at += 1
+        if at == size { at = 0 }
+    }
+}
+
+fn bass(mut out: [f32], rate: f32, start: f32, note: f32, loud: f32) {
+    let w = pitch(note) * 6.2831853
+    play(mut out, rate, start, 0.85) { t =>
+        let body = std.f32.exp(-3.2f32 * t)
+        let snap = std.f32.exp(-16.0f32 * t)
+        let slide = w * (t - 0.004 * std.f32.exp(-20.0f32 * t))
+        let tone = std.f32.sin(slide) + 0.45 * snap * std.f32.sin(slide * 3.0) + 0.38 * body * std.f32.sin(slide * 2.0)
+        tone * body * loud * std.f32.min(t * 220.0, 1.0)
+    }
+}
+
+fn piano(mut out: [f32], rate: f32, start: f32, note: f32, length: f32, loud: f32) {
+    let w = pitch(note) * 6.2831853
+    play(mut out, rate, start, length) { t =>
+        let bell = std.f32.exp(-9.0f32 * t) * 1.1 + 0.25
+        let tone = std.f32.sin(w * t + bell * std.f32.sin(w * t)) + 0.1 * std.f32.exp(-22.0f32 * t) * std.f32.sin(w * 7.0 * t)
+        let sway = 1.0f32 + 0.16 * std.f32.sin(t * 30.0)
+        tone * std.f32.exp(-1.9f32 * t) * sway * loud * std.f32.min(t * 300.0, 1.0)
+    }
+}
+
+fn vibes(mut out: [f32], rate: f32, start: f32, note: f32, loud: f32) {
+    let w = pitch(note) * 6.2831853
+    play(mut out, rate, start, 2.2) { t =>
+        let tone = std.f32.sin(w * t) + 0.22 * std.f32.exp(-7.0f32 * t) * std.f32.sin(w * 4.0 * t)
+        tone * std.f32.exp(-2.0f32 * t) * (1.0f32 + 0.3 * std.f32.sin(t * 33.0)) * loud * std.f32.min(t * 500.0, 1.0)
+    }
+}
+
+fn brush(mut out: [f32], rate: f32, start: f32, length: f32, dark: f32, loud: f32, seed: u32) {
+    let rng = seed
+    let low: f32 = 0.0
+    let lower: f32 = 0.0
+    play(mut out, rate, start, length) { t =>
+        let n = chance(mut rng) * 2.0 - 1.0
+        low += (n - low) * dark
+        lower += (low - lower) * dark * 0.35
+        let s = t / length
+        (low - lower) * loud * std.f32.min(t * 90.0, 1.0) * (1.0f32 - s) * (1.0f32 - s)
+    }
+}
+
+const BEAT: f32 = 0.66
+
+// A minor blues in C: root and quality for each of twelve bars.
+fn chord(bar: u64) -> (f32, bool) {
+    let b = bar % 12
+    if b == 4 || b == 5 { return (41.0, true) }
+    if b == 8 { return (44.0, false) }
+    if b == 9 || b == 11 { return (43.0, false) }
+    (36.0, true)
+}
+
+fn tune_length(rate: u64) -> u64 { (rate.to_f32() * BEAT * 48.0).to_u64() }
+
+/// Twelve bars for upright bass, electric piano, vibraphone and brushes.
+fn perform(seed: u32, rate: f32, mut out: [f32]) {
+    for x in mut out { x = 0.0 }
+    let rng = mix(seed, 5)
+    let blues: [f32; 6] = [0.0f32, 3.0f32, 5.0f32, 6.0f32, 7.0f32, 10.0f32]
+    let step: u64 = 3
+    for bar in 0..12u64 {
+        let (root, minor) = chord(bar)
+        let (after, _) = chord(bar + 1)
+        let third = if minor { 3.0f32 } else { 4.0f32 }
+        let start = bar.to_f32() * 4.0 * BEAT
+        for beat in 0..4u64 {
+            let t = start + beat.to_f32() * BEAT
+            let up = chance(mut rng) > 0.45
+            let note = if beat == 0 { root } else if beat == 1 { root + third } else if beat == 2 {
+                root + 7.0
+            } else if up { after + 1.0 } else { after - 1.0 }
+            if note < 36.0 { note += 12.0 }
+            bass(mut out, rate, t + 0.006 * chance(mut rng), note, 0.3)
+            brush(mut out, rate, t, 0.5, 0.42, if beat % 2 == 1 { 0.2 } else { 0.1 }, mix(seed, (bar * 8 + beat).to_u32()))
+            brush(mut out, rate, t, 0.09, 0.95, 0.07, mix(seed, (bar * 8 + beat + 300).to_u32()))
+            if beat % 2 == 1 { brush(mut out, rate, t + BEAT * 0.667, 0.07, 0.95, 0.06, mix(seed, (bar * 8 + beat + 900).to_u32())) }
+        }
+        let hits = 1 + (chance(mut rng) * 2.0).to_u64()
+        for i in 0..hits {
+            let late = if i == 0 { BEAT * (if chance(mut rng) > 0.5 { 0.667f32 } else { 0.0f32 }) } else { BEAT * 2.667 }
+            let voicing: [f32; 4] = [third, 10.0f32, 14.0f32, 19.0f32]
+            for v in voicing { piano(mut out, rate, start + late + 0.01 * chance(mut rng), root + 12.0 + v, 1.8, 0.055) }
+        }
+        if chance(mut rng) < 0.72 {
+            let t = start + BEAT * (chance(mut rng) * 2.0).to_u64().to_f32()
+            let notes = 2 + (chance(mut rng) * 4.0).to_u64()
+            for _ in 0..notes {
+                let jump = (chance(mut rng) * 5.0).to_u64()
+                step = std.num.clamp(step + jump, 2u64, 13u64) - 2
+                let note = 60.0f32 + 12.0 * (step / 6).to_f32() + blues[step % 6]
+                vibes(mut out, rate, t, note, 0.085)
+                t += BEAT * (if chance(mut rng) > 0.4 { 0.667f32 } else { 0.333f32 })
+            }
+        }
+    }
+    echo(mut out, rate)
+}
+
+/// A small room: four combs, run twice so that the loop's tail meets its start.
+fn echo(mut out: [f32], rate: f32) {
+    let times: [f32; 4] = [0.0297f32, 0.0371f32, 0.0411f32, 0.0533f32]
+    let wet = Vec.with_capacity<f32>(out.len())
+    for _ in 0..out.len() { wet.push(0.0) }
+    for time in times {
+        let line = Vec.with_capacity<f32>(4096)
+        let size = (time * rate).to_u64() + 1
+        for _ in 0..size { line.push(0.0) }
+        let at: u64 = 0
+        let soft: f32 = 0.0
+        for lap in 0..2u64 {
+            for i in 0..out.len() {
+                let back = line[at]
+                soft += (back - soft) * 0.45
+                line[at] = out[i] + soft * 0.78
+                at += 1
+                if at == size { at = 0 }
+                if lap == 1 { wet[i] += back }
+            }
+        }
+    }
+    for i in 0..out.len() { out[i] = std.f32.tanh((out[i] + wet[i] * 0.085) * 1.1) }
+}
+
+const POP: u32 = 0
+const FLUTTER: u32 = 1
+const CHIME: u32 = 2
+const DOOM: u32 = 3
+
+/// One-shot sounds: a bulb going, wings, the way home, and the lack of one.
+fn noise(kind: u32, rate: f32, mut out: [f32]) {
+    for x in mut out { x = 0.0 }
+    if kind == POP {
+        brush(mut out, rate, 0.0, 0.05, 0.9, 0.55, 4)
+        for i in 0..5u64 {
+            let w = (2100.0f32 + 830.0 * i.to_f32() + 97.0 * (i * i).to_f32()) * 6.2831853
+            play(mut out, rate, 0.004 * i.to_f32(), 0.3) { t => std.f32.sin(w * t) * std.f32.exp(-24.0f32 * t) * 0.07 }
+        }
+        play(mut out, rate, 0.0, 0.3) { t => std.f32.sin(6.2831853f32 * (70.0f32 * t - 60.0 * t * t)) * std.f32.exp(-14.0f32 * t) * 0.4 }
+    } else if kind == FLUTTER {
+        let rng: u32 = 9
+        let low: f32 = 0.0
+        play(mut out, rate, 0.0, 0.5) { t =>
+            low += (chance(mut rng) * 2.0 - 1.0 - low) * 0.2
+            let flap = std.f32.max(std.f32.sin(t * 240.0), 0.0)
+            low * flap * 0.5 * std.f32.sin(t * 6.2831853)
+        }
+    } else if kind == CHIME {
+        let notes: [f32; 5] = [72.0f32, 75.0f32, 79.0f32, 82.0f32, 86.0f32]
+        for i in 0..5u64 { vibes(mut out, rate, i.to_f32() * 0.11, notes[i], 0.16) }
+    } else {
+        bass(mut out, rate, 0.0, 41.0, 0.4)
+        bass(mut out, rate, 0.28, 40.0, 0.4)
+        bass(mut out, rate, 0.56, 39.0, 0.4)
+        bass(mut out, rate, 0.84, 38.0, 0.5)
+    }
+}
