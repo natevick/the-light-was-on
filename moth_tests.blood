@@ -1,0 +1,79 @@
+namespace moth
+
+@derive(Copy)
+struct Night { level: Level, from: State }
+
+impl verify.Named<u64> for Night {
+    fn action_name(_m: Self, a: u64) -> str {
+        if a == 0 { "up" } else if a == 1 { "right" } else if a == 2 { "down" } else { "left" }
+    }
+}
+
+impl verify.Model<State, u64> for Night {
+    fn init(m: Self, mut out: Vec<State>) { out.push(m.from) }
+    fn actions(m: Self, s: State, mut out: Vec<u64>) {
+        for dir in 0..4u64 { if fly(m.level, s, dir) is .Some(_) { out.push(dir) } }
+    }
+    fn step(m: Self, s: State, a: u64) -> Option<State> { fly(m.level, s, a) }
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        if home(m.level, s) {
+            broken.push(verify.FailureId.invariant("moth", verify.FailureKind.Custom("home")))
+        }
+    }
+}
+
+@derive(Copy, Eq)
+enum Fate { Home(u64), Doomed, Unsure }
+
+/// Asks the checker to prove the moth never gets home. A counterexample is a solution.
+fn fate(l: Level, from: State) -> Fate {
+    let model = verify.spec<Night, State, u64>(Night { level: l, from })
+    let report = model.try_explore(.{ name: "night", deadlock: false })
+    match report.verdict {
+        .Violated { witness, .. } => match witness {
+            .Trace { steps, .. } => Fate.Home(steps.len()),
+            _ => Fate.Unsure,
+        },
+        .Proved { .. } => Fate.Doomed,
+        _ => Fate.Unsure,
+    }
+}
+
+fn prove(from: u64, to: u64) {
+    for number in from..to {
+        let l = level(number)
+        assert l.count == size(number)
+        assert fate(l, begin(l)) == Fate.Home(l.count + 1)
+    }
+}
+
+test "levels 1 to 10 are solvable" { prove(1, 11) }
+test "levels 11 to 20 are solvable" { prove(11, 21) }
+test "levels 21 to 30 are solvable" { prove(21, 31) }
+test "levels 31 to 45 are solvable" { prove(31, 46) }
+test "levels 46 to 60 are solvable" { prove(46, 61) }
+
+test "a walled-in moth is doomed" {
+    let l = Level { bulbs: bit(2), walls: bit(1) | bit(7), door: 3, start: 0, count: 1 }
+    assert fate(l, begin(l)) == Fate.Doomed
+    assert hint(l, begin(l)) == NONE
+}
+
+test "the moth never turns straight back" {
+    let l = Level { bulbs: bit(0) | bit(3), walls: 0, door: 5, start: 2, count: 2 }
+    let .Some(s) = fly(l, begin(l), 1) else { assert false; return }
+    assert s.at == 3
+    assert sees(l, s, 3) == NONE
+}
+
+test "the hint agrees with the checker" (seed: u64, mut random: std.Tape) {
+    let l = grow(random.pick(100000), 3 + random.pick(7))
+    if l.door == NONE { return }
+    let s = begin(l)
+    for _ in 0..random.pick(8) {
+        if fly(l, s, random.pick(4)) is .Some(next) { s = next }
+    }
+    if home(l, s) { return }
+    let doomed = hint(l, s) == NONE
+    assert doomed == (fate(l, s) == Fate.Doomed)
+}

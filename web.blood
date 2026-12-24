@@ -1,0 +1,48 @@
+namespace moth
+
+fn board(bulbs: u64, walls: u64, door: u32, at: u32, last: u32) -> (Level, State) {
+    let l = Level { bulbs, walls, door: door.to_u64(), start: at.to_u64(), count: 0 }
+    (l, State { bulbs, at: at.to_u64(), last: last.to_u64() })
+}
+
+@export("moth_level")
+pub fn web_level(number: u32, mut out: [u64]) {
+    if out.len() < 5 { return }
+    let l = level(number.to_u64())
+    out[0] = l.bulbs
+    out[1] = l.walls
+    out[2] = l.door
+    out[3] = l.start
+    out[4] = l.count
+}
+
+@export("moth_sees")
+pub fn web_sees(bulbs: u64, walls: u64, door: u32, at: u32, last: u32, dir: u32) -> u32 {
+    let (l, s) = board(bulbs, walls, door, at, last)
+    sees(l, s, dir.to_u64()).to_u32()
+}
+
+@export("moth_fly")
+pub fn web_fly(bulbs: u64, walls: u64, door: u32, at: u32, last: u32, dir: u32) -> u64 {
+    let (l, s) = board(bulbs, walls, door, at, last)
+    let .Some(next) = fly(l, s, dir.to_u64()) else { return bulbs }
+    next.bulbs
+}
+
+@export("moth_hint")
+pub fn web_hint(bulbs: u64, walls: u64, door: u32, at: u32, last: u32) -> u32 {
+    let (l, s) = board(bulbs, walls, door, at, last)
+    hint(l, s).to_u32()
+}
+
+@export("moth_root")
+pub fn root(flag: u32) -> u32 {
+    if flag == 7 {
+        let out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64]
+        web_level(1u32, mut out)
+        let _ = web_sees(1u64, 0u64, 2u32, 1u32, 255u32, 0u32)
+        let _ = web_fly(1u64, 0u64, 2u32, 1u32, 255u32, 0u32)
+        let _ = web_hint(1u64, 0u64, 2u32, 1u32, 255u32)
+    }
+    flag
+}

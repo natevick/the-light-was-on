@@ -1,0 +1,159 @@
+namespace moth
+
+pub const COLS: u64 = 7
+pub const ROWS: u64 = 8
+pub const NONE: u64 = 255
+
+@derive(Copy, Eq, Ord, Hash)
+pub struct State { bulbs: u64, at: u64, last: u64 }
+
+@derive(Copy)
+pub struct Level { bulbs: u64, walls: u64, door: u64, start: u64, count: u64 }
+
+pub fn has(mask: u64, cell: u64) -> bool { (mask >> cell) & 1 == 1 }
+
+pub fn bit(cell: u64) -> u64 { 1u64 << cell }
+
+pub fn begin(l: Level) -> State { State { bulbs: l.bulbs, at: l.start, last: NONE } }
+
+pub fn home(l: Level, s: State) -> bool { s.bulbs == 0 && s.at == l.door }
+
+/// Directions are up, right, down, left. NONE is off the edge.
+pub fn beside(cell: u64, dir: u64) -> u64 {
+    if dir == 0 { return if cell < COLS { NONE } else { cell - COLS } }
+    if dir == 1 { return if cell % COLS == COLS - 1 { NONE } else { cell + 1 } }
+    if dir == 2 { return if cell + COLS >= COLS * ROWS { NONE } else { cell + COLS } }
+    if cell % COLS == 0 { NONE } else { cell - 1 }
+}
+
+/// The nearest light the moth can see that way. It never turns straight back.
+pub fn sees(l: Level, s: State, dir: u64) -> u64 {
+    if s.last != NONE && dir == (s.last + 2) % 4 { return NONE }
+    let cell = beside(s.at, dir)
+    while cell != NONE {
+        if has(l.walls, cell) { return NONE }
+        if has(s.bulbs, cell) { return cell }
+        if s.bulbs == 0 && cell == l.door { return cell }
+        cell = beside(cell, dir)
+    }
+    NONE
+}
+
+pub fn fly(l: Level, s: State, dir: u64) -> Option<State> {
+    let to = sees(l, s, dir)
+    if to == NONE || home(l, s) { return .None }
+    let left = if has(s.bulbs, to) { s.bulbs ^ bit(to) } else { s.bulbs }
+    .Some(State { bulbs: left, at: to, last: dir })
+}
+
+pub fn winnable(l: Level, s: State) -> bool {
+    if home(l, s) { return true }
+    for dir in 0..4u64 {
+        if fly(l, s, dir) is .Some(next) {
+            if winnable(l, next) { return true }
+        }
+    }
+    false
+}
+
+/// A direction that still gets the moth home, or NONE if it is doomed.
+pub fn hint(l: Level, s: State) -> u64 {
+    for dir in 0..4u64 {
+        if fly(l, s, dir) is .Some(next) {
+            if winnable(l, next) { return dir }
+        }
+    }
+    NONE
+}
+
+fn roll(seed: u64, mut tick: u64, below: u64) -> u64 {
+    tick += 1
+    std.rand.splitmix_word(seed, tick) % below
+}
+
+/// Walks a random flight and drops a bulb at each landing. A bulb never lands
+/// on a cell already flown over, so the walk itself is always a solution.
+pub fn grow(seed: u64, want: u64) -> Level {
+    let tick: u64 = 0
+    let start = roll(seed, mut tick, COLS * ROWS)
+    let at = start
+    let last = NONE
+    let used = bit(start)
+    let bulbs: u64 = 0
+    let count: u64 = 0
+    let tries: u64 = 0
+    let door = NONE
+    while door == NONE && tries < 400 {
+        tries += 1
+        let dir = roll(seed, mut tick, 4)
+        if last != NONE && dir == (last + 2) % 4 { continue }
+        let reach = 1 + roll(seed, mut tick, 5)
+        let cell = at
+        let path: u64 = 0
+        for _ in 0..reach {
+            if cell != NONE {
+                cell = beside(cell, dir)
+                if cell != NONE { path = path | bit(cell) }
+            }
+        }
+        if cell == NONE || has(used, cell) { continue }
+        used = used | path
+        at = cell
+        last = dir
+        if count == want { door = cell } else {
+            bulbs = bulbs | bit(cell)
+            count += 1
+        }
+    }
+    if door == NONE { return Level { bulbs: 0, walls: 0, door: NONE, start, count: 0 } }
+    let walls: u64 = 0
+    for cell in 0..COLS * ROWS {
+        if !has(used, cell) && roll(seed, mut tick, 5) == 0 { walls = walls | bit(cell) }
+    }
+    Level { bulbs, walls, door, start, count }
+}
+
+/// Wins out of 48 for a moth that flies at random.
+fn luck(l: Level, seed: u64) -> u64 {
+    let tick: u64 = 0
+    let wins: u64 = 0
+    for _ in 0..48u64 {
+        let s = begin(l)
+        let stuck = false
+        while !stuck && !home(l, s) {
+            let first = roll(seed, mut tick, 4)
+            stuck = true
+            for turn in 0..4u64 {
+                if stuck {
+                    if fly(l, s, (first + turn) % 4) is .Some(next) {
+                        s = next
+                        stuck = false
+                    }
+                }
+            }
+        }
+        if home(l, s) { wins += 1 }
+    }
+    wins
+}
+
+pub fn size(number: u64) -> u64 { std.num.min(3 + number / 2, 16u64) }
+
+/// The hardest of a batch of flights, judged by how often luck alone solves it.
+pub fn level(number: u64) -> Level {
+    let want = size(number)
+    let best = Level { bulbs: 0, walls: 0, door: NONE, start: 0, count: 0 }
+    let score: u64 = 1000
+    for i in 0..40u64 {
+        let seed = number * 1000 + i
+        let l = grow(seed, want)
+        if l.door != NONE {
+            let wins = luck(l, seed)
+            if wins < score {
+                score = wins
+                best = l
+            }
+        }
+    }
+    best
+}

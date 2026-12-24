@@ -1,0 +1,7 @@
+Package {
+    name: "moth"
+    version: "0.1.0"
+    entry: "moth.root"
+    deps: [Dep { name: "verify", source: .Blood }]
+    ffi: Ffi { symbols: ["moth_*"] }
+}
