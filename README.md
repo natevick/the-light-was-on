@@ -11,7 +11,7 @@ A moth puzzle written in [Blood](https://blood-lang.org/) 0.0.21, played in the 
 - `band.blood` synthesises the soundtrack and sound effects.
 - `web.blood` exports it all to WebAssembly. `page.html` runs it across web workers.
 
-`./b` runs a command in the `blood-toy` container (`docker build -t blood-toy toolchain`). `toolchain/install.sh` is Blood's own installer, under the licence beside it.
+`./b` runs a command in the `blood-toy` container (`docker build -t blood-toy toolchain`). `toolchain/install.sh` is Blood's own installer, under the license beside it.
 
     ./b blood pkg fetch
     ./b blood test
@@ -19,3 +19,7 @@ A moth puzzle written in [Blood](https://blood-lang.org/) 0.0.21, played in the 
 
 `node tools/shot.mjs moth.wasm 20 out` renders night 20 to PNG files. `tools/audio.mjs` measures the soundtrack.
 `tools/play.mjs . 1 60` taps through the nights in Chrome and needs `playwright-core`.
+
+## License
+
+[MIT](LICENSE)
