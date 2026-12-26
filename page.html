@@ -2,7 +2,17 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>The light was on</title>
-<meta name="claude:search" content="A 3D puzzle game about a moth in a wallpapered room at night, lit in real time by hanging bulbs. Tap a lit bulb and the moth flies to it and burns it out; put out every bulb without turning straight back, then reach the podiatrist's glowing door. Sixty levels with undo, hints, autoplay, a jazz soundtrack and a map of every way each night can end. Similar to Goishi Hiroi.">
+<meta name="description" content="A puzzle about a moth, sixty rooms and a lot of light bulbs. Burn out every one to reach the door.">
+<link rel="canonical" href="https://natevick.com/blood/the-light-was-on/">
+<meta property="og:title" content="The light was on">
+<meta property="og:description" content="A puzzle about a moth, sixty rooms and a lot of light bulbs. Burn out every one to reach the door.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://natevick.com/blood/the-light-was-on/">
+<meta property="og:image" content="https://natevick.com/blood/the-light-was-on/card.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A moth in a wallpapered room at night, with five bulbs still lit">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Gloock&family=Figtree:wght@400;600&display=swap">
 <style>
 :root{color-scheme:dark;--night:#0b0406;--deep:#24090f;--line:#6b2a3a;--ink:#ffeeda;--lamp:#ffd98a;--door:#35c4ae}
@@ -31,6 +41,8 @@ details{color:#eccdbf}
 summary{min-height:44px;display:flex;align-items:center;cursor:pointer;text-decoration:underline;text-underline-offset:4px}
 details p{margin:0 0 10px}
 a{color:var(--lamp)}
+footer{display:flex;flex-wrap:wrap;gap:0 20px}
+footer a{min-height:44px;display:flex;align-items:center}
 </style></head><body>
 <main>
 <header><h1>The light was on</h1>
@@ -52,6 +64,7 @@ a{color:var(--lamp)}
 <p>Tap a bulb, swipe, or use the arrow keys. Z undoes. Watch lets him find his own way.</p>
 <p>The room is path traced on your processor, with no graphics card. Each bulb's light is traced separately, so when one goes out the rest of the room is already right. The rules, the light, the moth, the band and the map of endings are all written in <a href="https://blood-lang.org/">Blood</a> and run here as WebAssembly. Its model checker found a way home on all 60 nights.</p>
 </details>
+<footer><a href="https://natevick.com/blood/">More fun with Blood</a><a href="https://github.com/natevick/the-light-was-on">Source on GitHub</a></footer>
 </main>
 <script id="crew" type="text/plain">
 let e,Z,p={},W,H,y0,y1,gen=-1,nb=0,passes=[],cur=0;
